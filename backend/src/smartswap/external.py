@@ -48,9 +48,9 @@ class UpstreamError(Exception):
 def _get_json(url: str, timeout: float = 8.0) -> dict:
     if not url.startswith("https://"):
         raise ValueError("only https URLs are allowed")
-    req = urllib.request.Request(url, headers={"User-Agent": config.USER_AGENT, "Accept": "application/json"})  # noqa: S310
+    req = urllib.request.Request(url, headers={"User-Agent": config.USER_AGENT, "Accept": "application/json"})  # noqa: S310  # nosec B310
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - https enforced above
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310  # nosec B310 - only https URLs, checked above
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         if err.code == 429:
