@@ -1,0 +1,8 @@
+# Lambda runtime dependencies: none (boto3 is provided by the AWS Lambda Python runtime).
+# Development / CI only:
+pytest==8.3.4
+pytest-cov==6.0.0
+ruff==0.8.4
+bandit==1.8.0
+pip-audit==2.7.3
+boto3==1.35.90

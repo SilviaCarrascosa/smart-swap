@@ -1,0 +1,130 @@
+{
+  "Comment": "Smart Swap weekly ingestion: Open Food Facts categories + TheMealDB recipes -> S3 raw -> DynamoDB -> search index -> SNS report",
+  "StartAt": "CategoriesGiven?",
+  "States": {
+    "CategoriesGiven?": {
+      "Type": "Choice",
+      "Comment": "scripts/backfill.sh starts the machine with {\"categories\": [one category]}; the weekly rule sends none",
+      "Choices": [{ "Variable": "$.categories", "IsPresent": true, "Next": "ConfigFromInput" }],
+      "Default": "Config"
+    },
+    "ConfigFromInput": {
+      "Type": "Pass",
+      "Parameters": {
+        "categories.$": "$.categories",
+        "country": "${country}",
+        "pages": ${pages}
+      },
+      "ResultPath": "$.config",
+      "Next": "IngestCategories"
+    },
+    "Config": {
+      "Type": "Pass",
+      "Result": {
+        "categories": ${categories},
+        "country": "${country}",
+        "pages": ${pages}
+      },
+      "ResultPath": "$.config",
+      "Next": "IngestCategories"
+    },
+    "IngestCategories": {
+      "Type": "Map",
+      "Comment": "One category at a time + a wait between items: Open Food Facts allows ~10 search requests/minute",
+      "ItemsPath": "$.config.categories",
+      "MaxConcurrency": 1,
+      "ItemSelector": {
+        "category.$": "$$.Map.Item.Value",
+        "country.$": "$.config.country",
+        "pages.$": "$.config.pages"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "FetchCategory",
+        "States": {
+          "FetchCategory": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": { "FunctionName": "${fetch_arn}", "Payload.$": "$" },
+            "OutputPath": "$.Payload",
+            "Retry": [
+              {
+                "ErrorEquals": ["RateLimited", "UpstreamError", "Lambda.TooManyRequestsException", "Lambda.ServiceException", "Lambda.SdkClientException", "States.Timeout"],
+                "IntervalSeconds": 30,
+                "MaxAttempts": 4,
+                "BackoffRate": 2,
+                "JitterStrategy": "FULL"
+              }
+            ],
+            "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+            "Next": "ProcessCategory"
+          },
+          "ProcessCategory": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": { "FunctionName": "${process_arn}", "Payload.$": "$" },
+            "OutputPath": "$.Payload",
+            "Retry": [
+              {
+                "ErrorEquals": ["Lambda.TooManyRequestsException", "Lambda.ServiceException", "States.Timeout", "ProvisionedThroughputExceededException"],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }
+            ],
+            "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }],
+            "Next": "RespectRateLimit"
+          },
+          "RespectRateLimit": { "Type": "Wait", "Seconds": 12, "End": true },
+          "MarkFailed": {
+            "Type": "Pass",
+            "Parameters": { "category.$": "$.category", "status": "FAILED", "error.$": "$.error.Error" },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.categories",
+      "Next": "RecipesToo?"
+    },
+    "RecipesToo?": {
+      "Type": "Choice",
+      "Comment": "backfill.sh runs one category at a time and skips the recipe refresh",
+      "Choices": [{ "And": [{ "Variable": "$.skip_recipes", "IsPresent": true }, { "Variable": "$.skip_recipes", "BooleanEquals": true }], "Next": "BuildSearchIndex" }],
+      "Default": "IngestRecipes"
+    },
+    "IngestRecipes": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${recipes_arn}", "Payload": {} },
+      "ResultSelector": { "result.$": "$.Payload" },
+      "ResultPath": "$.recipes",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 20, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.recipesError", "Next": "BuildSearchIndex" }],
+      "Next": "BuildSearchIndex"
+    },
+    "BuildSearchIndex": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${index_arn}", "Payload": {} },
+      "ResultSelector": { "result.$": "$.Payload" },
+      "ResultPath": "$.index",
+      "Retry": [{ "ErrorEquals": ["States.ALL"], "IntervalSeconds": 10, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Next": "Report"
+    },
+    "Report": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": { "FunctionName": "${report_arn}", "Payload.$": "$" },
+      "ResultSelector": { "result.$": "$.Payload" },
+      "ResultPath": "$.report",
+      "Next": "Healthy?"
+    },
+    "Healthy?": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.report.result.status", "StringEquals": "FAILED", "Next": "IngestionFailed" }],
+      "Default": "Done"
+    },
+    "IngestionFailed": { "Type": "Fail", "Error": "AllCategoriesFailed", "Cause": "No Open Food Facts category could be ingested" },
+    "Done": { "Type": "Succeed" }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Smart Swap",
+  "short_name": "Smart Swap",
+  "description": "Find healthier alternatives to the food you already like.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F3F6EF",
+  "theme_color": "#24553A",
+  "icons": [{ "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

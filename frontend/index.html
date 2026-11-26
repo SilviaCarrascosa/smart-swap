@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.openfoodfacts.org https://static.openfoodfacts.org https://www.themealdb.com https://img.spoonacular.com https://spoonacular.com; connect-src 'self' https://*.amazonaws.com; media-src 'self' blob:; base-uri 'self'; form-action 'self'" />
+  <title>Smart Swap: healthier versions of the food you like</title>
+  <meta name="description" content="Tell Smart Swap what you usually eat and get similar products and homemade recipes with better nutrition." />
+  <meta name="theme-color" content="#24553A" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar" hidden>
+    <a class="brand" href="#/swap" aria-label="Smart Swap home">
+      <img src="icons/icon.svg" alt="" width="32" height="32" />
+      <span>Smart Swap</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="#/swap" data-route="swap">Swap</a>
+      <a href="#/top" data-route="top">Top swaps</a>
+      <a href="#/history" data-route="history">History</a>
+      <a href="#/recipes" data-route="recipes">My recipes</a>
+      <a href="#/profile" data-route="profile">My goals</a>
+    </nav>
+    <button class="ghost small" id="signout" type="button">Sign out</button>
+  </header>
+
+  <div class="demo-banner" id="demo-banner" hidden>
+    Demo mode: answers come from sample data generated with the real ranking code. No AWS calls are made.
+  </div>
+
+  <main id="main" tabindex="-1"></main>
+
+  <dialog class="camera" id="camera" aria-label="Camera">
+    <div class="camera-view">
+      <video id="camera-video" autoplay playsinline muted></video>
+      <div class="camera-frame" aria-hidden="true"></div>
+    </div>
+    <p class="camera-hint" id="camera-hint">Point at the barcode or the front of the package.</p>
+    <div class="camera-actions">
+      <button class="ghost" type="button" id="camera-cancel">Cancel</button>
+      <button class="primary big" type="button" id="camera-shoot">Take photo</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- ============================== templates ============================== -->
+  <template id="tpl-auth">
+    <section class="auth">
+      <div class="auth-intro">
+        <img src="icons/icon.svg" alt="" width="56" height="56" />
+        <h1>Keep the taste.<br />Lose the extra sugar.</h1>
+        <p>Smart Swap finds products and homemade recipes that are close to what you already eat, with better nutrition for the goals you choose.</p>
+        <figure class="auth-sample" aria-label="Example swap">
+          <div><span class="ns ns-d">D</span> Strawberry yogurt <em>13.5 g sugar</em></div>
+          <div class="auth-sample-arrow" aria-hidden="true">⇣</div>
+          <div><span class="ns ns-a">A</span> Strawberry skyr <em>5.1 g sugar</em></div>
+        </figure>
+      </div>
+      <form class="auth-card" id="auth-form" novalidate>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-mode="signin" aria-selected="true">Sign in</button>
+          <button type="button" role="tab" data-mode="signup" aria-selected="false">Create account</button>
+        </div>
+        <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label class="pw">Password
+          <span class="pw-wrap">
+            <input name="password" type="password" autocomplete="current-password" minlength="8" required />
+            <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+          </span>
+        </label>
+        <label class="code" hidden>Verification code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /></label>
+        <p class="hint" id="auth-hint"></p>
+        <p class="error" id="auth-error" role="alert"></p>
+        <button class="primary" type="submit" id="auth-submit">Sign in</button>
+        <button class="link" type="button" id="auth-resend" hidden>Send a new code</button>
+      </form>
+    </section>
+  </template>
+
+  <template id="tpl-swap">
+    <section class="bench">
+      <form id="search-form" class="bench-form" autocomplete="off">
+        <h1 class="ask">
+          <span>I usually eat</span>
+          <input id="q" name="q" placeholder="strawberry yogurt" aria-label="Product name or barcode" />
+        </h1>
+        <div class="bench-tools">
+          <button class="primary big" type="submit" id="go">Find better swaps</button>
+          <button class="ghost" type="button" id="camera-btn">Take a photo</button>
+          <label class="file-btn ghost">
+            <input type="file" id="photo" accept="image/*" />
+            Upload a photo
+          </label>
+          <span class="or">or type a barcode in the box</span>
+        </div>
+        <fieldset class="goals" id="goals">
+          <legend>What do you want to improve?<span class="hint"> Changes here only apply to this search. Save defaults in My goals.</span></legend>
+        </fieldset>
+        <div class="diet" id="diet"></div>
+      </form>
+    </section>
+    <section id="results" aria-live="polite"></section>
+  </template>
+</body>
+</html>

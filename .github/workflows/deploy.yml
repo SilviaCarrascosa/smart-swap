@@ -1,0 +1,55 @@
+name: Deploy to AWS Learner Lab
+
+# GitOps: every merge to main that passes CI is deployed with Terraform.
+# Learner Lab credentials expire every 4 hours, so before deploying, copy the
+# three values from "AWS Details" in the lab into the repository secrets
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: learner-lab
+    env:
+      AWS_REGION: us-east-1
+      TF_VAR_spoonacular_api_key: ${{ secrets.SPOONACULAR_API_KEY }}
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: us-east-1
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+      - name: Backend config
+        run: ../scripts/bootstrap-state.sh
+      - run: terraform init -backend-config=backend.hcl -input=false
+      - run: terraform plan -input=false -out=tfplan -var="alert_email=${{ vars.ALERT_EMAIL }}"
+      - run: terraform apply -input=false tfplan
+      - name: Smoke test (API rejects unauthenticated calls)
+        run: ../scripts/smoke-test.sh
+      - name: Summary
+        run: |
+          echo "### Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Website: $(terraform output -raw website_url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "API: $(terraform output -raw api_url)" >> "$GITHUB_STEP_SUMMARY"

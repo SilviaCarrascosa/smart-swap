@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars and adjust
+alert_email  = "team-email@example.com"
+bedrock_mode = "auto" # "mock" if Bedrock is not enabled in your Learner Lab
+off_country  = "spain"
+spoonacular_api_key = "" # https://spoonacular.com/food-api/console#Profile
