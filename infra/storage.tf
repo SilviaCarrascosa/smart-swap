@@ -102,6 +102,22 @@ resource "aws_dynamodb_table" "recipes" {
     name = "recipe_id"
     type = "S"
   }
+  attribute {
+    name = "author"
+    type = "S"
+  }
+  attribute {
+    name = "updated_at"
+    type = "N"
+  }
+
+  # Sparse index: only user-shared recipes have an author -> profiles and the feed
+  global_secondary_index {
+    name            = "author-index"
+    hash_key        = "author"
+    range_key       = "updated_at"
+    projection_type = "ALL"
+  }
 }
 
 resource "aws_dynamodb_table" "users" {
@@ -173,5 +189,67 @@ resource "aws_dynamodb_table" "searches" {
   ttl {
     attribute_name = "expires_at"
     enabled        = true
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Social: unique usernames, follows, saved-recipe folders
+# ---------------------------------------------------------------------------
+resource "aws_dynamodb_table" "usernames" {
+  name         = "${local.name}-usernames"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "username" # a conditional put on this key makes names unique
+
+  attribute {
+    name = "username"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+resource "aws_dynamodb_table" "follows" {
+  name         = "${local.name}-follows"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "follower_id"
+  range_key    = "followee_id"
+
+  attribute {
+    name = "follower_id"
+    type = "S"
+  }
+  attribute {
+    name = "followee_id"
+    type = "S"
+  }
+
+  # "who follows this user"
+  global_secondary_index {
+    name            = "followers-index"
+    hash_key        = "followee_id"
+    range_key       = "follower_id"
+    projection_type = "KEYS_ONLY"
+  }
+}
+
+resource "aws_dynamodb_table" "library" {
+  name         = "${local.name}-library"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "user_id"
+  range_key    = "sk" # "F#<folder>" = folder, "R#<folder>#<recipe>" = saved recipe
+
+  attribute {
+    name = "user_id"
+    type = "S"
+  }
+  attribute {
+    name = "sk"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
   }
 }

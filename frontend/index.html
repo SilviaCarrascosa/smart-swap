@@ -27,11 +27,14 @@
     </a>
     <nav class="nav" aria-label="Main">
       <a href="#/swap" data-route="swap">Swap</a>
+      <a href="#/following" data-route="following">Following</a>
+      <a href="#/saved" data-route="saved">Saved</a>
       <a href="#/top" data-route="top">Top swaps</a>
+      <a href="#/recipes" data-route="recipes">Share</a>
       <a href="#/history" data-route="history">History</a>
-      <a href="#/recipes" data-route="recipes">My recipes</a>
-      <a href="#/profile" data-route="profile">My goals</a>
+      <a href="#/profile" data-route="profile">Goals</a>
     </nav>
+    <a class="me-link" id="me-link" href="#/swap" hidden></a>
     <button class="ghost small" id="signout" type="button">Sign out</button>
   </header>
 
@@ -51,6 +54,17 @@
       <button class="ghost" type="button" id="camera-cancel">Cancel</button>
       <button class="primary big" type="button" id="camera-shoot">Take photo</button>
     </div>
+  </dialog>
+
+  <dialog class="save-dialog" id="save-dialog" aria-labelledby="save-title">
+    <h2 id="save-title">Save recipe</h2>
+    <p class="hint" id="save-recipe-name"></p>
+    <div class="folder-pick" id="folder-pick"></div>
+    <form class="new-folder" id="new-folder-form">
+      <input name="folder" maxlength="40" placeholder="New folder, e.g. Breakfasts" aria-label="New folder name" />
+      <button class="primary small" type="submit">Create and save</button>
+    </form>
+    <div class="save-actions"><button class="ghost small" type="button" id="save-close">Close</button></div>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -73,6 +87,10 @@
           <button type="button" role="tab" data-mode="signin" aria-selected="true">Sign in</button>
           <button type="button" role="tab" data-mode="signup" aria-selected="false">Create account</button>
         </div>
+        <label class="uname" hidden>Username
+          <input name="username" autocomplete="username" maxlength="20" placeholder="e.g. silvia_cooks" spellcheck="false" autocapitalize="none" />
+          <span class="uname-status" id="uname-status" aria-live="polite"></span>
+        </label>
         <label>Email <input name="email" type="email" autocomplete="email" required /></label>
         <label class="pw">Password
           <span class="pw-wrap">

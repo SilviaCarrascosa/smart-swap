@@ -10,7 +10,7 @@ For each one: did we use it, why, and how to defend the choice if the professor 
 | Storage beyond DynamoDB | **Use S3** as data lake | Raw API dumps, user photos (auto-deleted after 1 day), search index, website |
 | VPC / NAT Gateway / Internet Gateway | **Do not use** | Fully serverless; Lambdas need outbound internet, which they have outside a VPC. A NAT Gateway would cost ~$32/month idle for nothing |
 | EC2 instances | **Do not use** | Nothing runs 24/7; Lambda scales to zero and we pay per request |
-| Tests / security scans | **Use** | 53 unit tests, ruff, Bandit, pip-audit, Checkov, gitleaks in GitHub Actions, plus an API smoke test after deploy |
+| Tests / security scans | **Use** | 72 unit tests, ruff, Bandit, pip-audit, Checkov, gitleaks in GitHub Actions, plus an API smoke test after deploy |
 | Protecting the API | **Use Cognito JWT authorizer + CORS + throttling** | Every route except /health requires a valid token |
 | Billing | **Explained** (see ARCHITECTURE.md costs) | Pay-per-request everywhere; ~$0 idle, a few dollars/month at MVP scale |
 | ECR | **Do not use** | Our Lambdas are plain zip packages with zero dependencies (14 KB). Containers are for >250 MB packages or custom runtimes |
@@ -74,7 +74,7 @@ Nothing in Smart Swap needs a server running all the time. EC2 would cost money 
 patching and need an Auto Scaling group to handle peaks. Lambda handles peaks automatically.
 
 ### Tests and security
-- **Unit tests** (pytest, 53 tests): normalization, ranking, filters (vegan, allergens), Bedrock
+- **Unit tests** (pytest, 72 tests): normalization, ranking, filters (vegan, allergens), Bedrock
   fallback, recipes, search index, the whole search flow with fake AWS dependencies, input validation,
   SQS partial failures.
 - **Static analysis**: ruff (lint), **Bandit** (Python security), **pip-audit** (CVEs),
@@ -202,8 +202,37 @@ When no real recipe matches, the search Lambda asks Claude on Amazon Bedrock for
 the product, written for the user's goals, diet and allergens, with estimated nutrition per 100 g. It is
 labelled "Created by AI" and cached 30 days in S3. If the lab does not allow Bedrock, nothing is shown.
 
+**Status in our Learner Lab (tested 26 November 2026):** the default model (Claude 3 Haiku) has been retired
+by AWS, and every current model we tried (Claude Haiku 4.5, Claude 3.5 Haiku, Amazon Nova) was refused. So
+in the demo the explanations come from the rule engine and no AI recipe appears. The integration is
+complete and tested with a mocked Bedrock; in an account with model access it only needs
+`bedrock_model_id` in `terraform.tfvars`.
+
 ### Ratings and ranking (new idea, implemented)
 Users rate each suggested swap 1–5. One rating per user per pair (re-rating overwrites). An aggregate
 item per pair stores sum and count; we compute a **Bayesian average** (prior of 3 stars weighted like 3
 votes) so a swap with one 5-star vote does not beat one with fifty 4.5-star votes. It counts for 10%
 of the ranking score and powers the "Top swaps" page.
+
+### Social features: usernames, followers, saved folders (added 27 November)
+- **Unique usernames.** Cognito's username is the email, so it cannot enforce a unique public name.
+  The sign-up form sends the chosen name as Cognito's `preferred_username`; on first sign-in the
+  backend claims it in a `usernames` table with a **conditional write** (`attribute_not_exists`),
+  inside a DynamoDB **transaction** that also updates the user's profile. Two people asking for the
+  same name at the same moment: one wins, the other gets a 409 and picks another. A public
+  `GET /usernames/{name}` endpoint powers the live "available / taken" check. Existing accounts are
+  asked to choose one at their next sign-in. Shared recipes now show `@username` instead of part of
+  the email (privacy).
+- **Followers.** `follows` table (follower, followee) + a GSI to list followers. Follow/unfollow and
+  the follower counters change in one transaction, so counts never drift; repeating a follow is
+  harmless (idempotent).
+- **Feed = fan-out on read.** "Following" queries the latest recipes of each person you follow (GSI
+  `author-index` on recipes) and merges them. Cheap writes, fine for up to ~100 follows per user.
+  For audiences of thousands we would switch to **fan-out on write**: when someone posts, an SQS
+  worker copies the recipe into every follower's feed item, which makes reads one query. This is
+  the same scalability trade-off as "would emailing every client scale?".
+- **Saved folders.** One `library` table, single-table design: `F#<folder>` items for folders and
+  `R#<folder>#<recipe>` items for saved recipes (a validated snapshot, because Spoonacular and AI
+  recipes are not in our database). Limits: 50 folders, 200 recipes per folder.
+- **Two new Lambdas** (`api-social`, `api-library`) and 13 routes, all behind the Cognito
+  authorizer except the username availability check.

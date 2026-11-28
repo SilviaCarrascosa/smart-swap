@@ -5,7 +5,7 @@ resource "aws_apigatewayv2_api" "http" {
   # Only our website (and localhost during development) may call the API from a browser
   cors_configuration {
     allow_origins = concat([local.site_origin], var.dev_origins)
-    allow_methods = ["GET", "POST", "PUT", "OPTIONS"]
+    allow_methods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     allow_headers = ["authorization", "content-type"]
     max_age       = 3600
   }
@@ -35,6 +35,21 @@ locals {
     "GET /health"   = { fn = "api-health", auth = false }
     "POST /recipes" = { fn = "api-recipes", auth = true }
     "GET /recipes"  = { fn = "api-recipes", auth = true }
+    # Social: usernames, profiles, follows, feed
+    "GET /usernames/{username}"       = { fn = "api-social", auth = false }
+    "PUT /profile/username"           = { fn = "api-social", auth = true }
+    "GET /users/{username}"           = { fn = "api-social", auth = true }
+    "POST /users/{username}/follow"   = { fn = "api-social", auth = true }
+    "DELETE /users/{username}/follow" = { fn = "api-social", auth = true }
+    "GET /feed"                       = { fn = "api-social", auth = true }
+    # Saved recipes in folders
+    "GET /folders"                                  = { fn = "api-library", auth = true }
+    "POST /folders"                                 = { fn = "api-library", auth = true }
+    "GET /folders/{folderId}"                       = { fn = "api-library", auth = true }
+    "PUT /folders/{folderId}"                       = { fn = "api-library", auth = true }
+    "DELETE /folders/{folderId}"                    = { fn = "api-library", auth = true }
+    "POST /folders/{folderId}/recipes"              = { fn = "api-library", auth = true }
+    "DELETE /folders/{folderId}/recipes/{recipeId}" = { fn = "api-library", auth = true }
     # Website (public): https://<api-id>.execute-api.<region>.amazonaws.com/
     "GET /"         = { fn = "web", auth = false }
     "GET /{proxy+}" = { fn = "web", auth = false }

@@ -78,7 +78,7 @@ resource "aws_cloudwatch_metric_alarm" "swap_latency" {
 # Dashboard: the "big picture" of the system in one screen
 # ---------------------------------------------------------------------------
 locals {
-  api_fn_names = [for k in ["api-swap", "api-profile", "api-ratings", "api-upload", "api-top", "api-history", "api-recipes"] : aws_lambda_function.fn[k].function_name]
+  api_fn_names = [for k in ["api-swap", "api-profile", "api-ratings", "api-upload", "api-top", "api-history", "api-recipes", "api-social", "api-library"] : aws_lambda_function.fn[k].function_name]
   all_fn_names = [for k, f in aws_lambda_function.fn : f.function_name]
 }
 

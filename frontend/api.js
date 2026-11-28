@@ -31,7 +31,8 @@ async function call(method, path, body) {
 // ---------------------------------------------------------------- demo backend
 const demoStore = {
   get profile() {
-    return JSON.parse(localStorage.getItem("smartswap.demo.profile") || "null") || { goals: ["less_sugar"], diet: { vegan: false, vegetarian: false }, allergens: [], display_name: "" };
+    const p = JSON.parse(localStorage.getItem("smartswap.demo.profile") || "null") || { goals: ["less_sugar"], diet: { vegan: false, vegetarian: false }, allergens: [] };
+    return { ...p, username: localStorage.getItem("smartswap.demo.username") || "", followers: 3, following: ls.get("follows", []).length };
   },
   set profile(p) {
     localStorage.setItem("smartswap.demo.profile", JSON.stringify(p));
@@ -45,6 +46,18 @@ const demoStore = {
   ratings: JSON.parse(localStorage.getItem("smartswap.demo.ratings") || "{}"),
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ls = {
+  get: (k, d) => JSON.parse(localStorage.getItem(`smartswap.demo.${k}`) || "null") ?? d,
+  set: (k, v) => localStorage.setItem(`smartswap.demo.${k}`, JSON.stringify(v)),
+};
+const DEMO_USERS = {
+  anna: { followers: 12, following: 4, recipes: [
+    { recipe_id: "u-demo1", name: "Healthy chocolate hazelnut spread", category: "Breakfast", ingredients: [{ measure: "200 g", name: "Hazelnuts" }, { measure: "25 g", name: "Cocoa powder" }, { measure: "4", name: "Dates" }], instructions: "Roast the hazelnuts 10 minutes, blend until runny, add cocoa and dates and blend again.", updated_at: 1764150000 },
+    { recipe_id: "u-demo2", name: "Strawberry yogurt bark", category: "Snack", ingredients: [{ measure: "400 g", name: "Greek yogurt" }, { measure: "150 g", name: "Strawberries" }], instructions: "Spread the yogurt on a tray, top with sliced strawberries and freeze for 3 hours.", updated_at: 1764060000 } ] },
+  miruna: { followers: 8, following: 6, recipes: [
+    { recipe_id: "u-demo3", name: "Oat and banana cookies", category: "Snack", ingredients: [{ measure: "200 g", name: "Oats" }, { measure: "2", name: "Ripe bananas" }], instructions: "Mash the bananas, mix with the oats and bake 15 minutes at 180 °C.", updated_at: 1764100000 } ] },
+};
+const demoCard = (r, author) => ({ ...r, community: true, source: "community", author_name: author });
 
 function demoResolve(body) {
   const text = (body.query || body.barcode || "").toLowerCase();
@@ -108,11 +121,74 @@ const demo = {
   async addRecipe(r) {
     await wait(300);
     const mine = JSON.parse(localStorage.getItem("smartswap.demo.recipes") || "[]");
-    const rec = { ...r, recipe_id: `u-${Date.now()}`, source: "community", updated_at: Date.now() / 1000 };
+    const rec = { ...r, recipe_id: `u-${Date.now()}`, source: "community", community: true, author_name: localStorage.getItem("smartswap.demo.username"), updated_at: Date.now() / 1000 };
     localStorage.setItem("smartswap.demo.recipes", JSON.stringify([rec, ...mine]));
     return rec;
   },
   async myRecipes() { await wait(150); return { recipes: JSON.parse(localStorage.getItem("smartswap.demo.recipes") || "[]") }; },
+  async usernameAvailable(n) {
+    await wait(200);
+    const name = n.toLowerCase();
+    const valid = /^[a-z0-9](?:[a-z0-9_.]{1,18})[a-z0-9]$/.test(name) && !name.includes("..");
+    return { username: name, available: valid && !DEMO_USERS[name] && !["lavinia", "admin"].includes(name), reason: valid ? undefined : "invalid" };
+  },
+  async claimUsername(n) {
+    const a = await demo.usernameAvailable(n);
+    if (!a.available) throw new ApiError(409, "That username is already taken.");
+    localStorage.setItem("smartswap.demo.username", a.username);
+    return { username: a.username };
+  },
+  async user(name) {
+    await wait(200);
+    const me = localStorage.getItem("smartswap.demo.username");
+    if (name === me) {
+      const mine = JSON.parse(localStorage.getItem("smartswap.demo.recipes") || "[]").map((r) => demoCard(r, me));
+      return { username: me, followers: 3, following: ls.get("follows", []).length, is_me: true, i_follow: false, recipes: mine };
+    }
+    const u = DEMO_USERS[name];
+    if (!u) throw new ApiError(404, "No user with that name.");
+    const on = ls.get("follows", []).includes(name);
+    return { username: name, followers: u.followers + (on ? 1 : 0), following: u.following, is_me: false, i_follow: on, recipes: u.recipes.map((r) => demoCard(r, name)) };
+  },
+  async follow(name, on) {
+    await wait(200);
+    const f = new Set(ls.get("follows", []));
+    on ? f.add(name) : f.delete(name);
+    ls.set("follows", [...f]);
+    return { username: name, followers: DEMO_USERS[name].followers + (on ? 1 : 0), i_follow: on };
+  },
+  async feed() {
+    await wait(250);
+    const f = ls.get("follows", []);
+    const recipes = f.flatMap((n) => (DEMO_USERS[n]?.recipes || []).map((r) => demoCard(r, n))).sort((a, b) => b.updated_at - a.updated_at);
+    return { recipes, following: f.length };
+  },
+  async folders() { await wait(150); return { folders: ls.get("folders", []).map(({ recipes, ...f }) => ({ ...f, count: recipes.length })) }; },
+  async createFolder(name) {
+    await wait(150);
+    const folders = ls.get("folders", []);
+    const f = { folder_id: `f${Date.now()}`, name, recipes: [], created_at: Date.now() };
+    ls.set("folders", [...folders, f]);
+    return { folder_id: f.folder_id, name, count: 0 };
+  },
+  async folder(id) {
+    await wait(150);
+    const f = ls.get("folders", []).find((x) => x.folder_id === id);
+    if (!f) throw new ApiError(404, "Folder not found");
+    return { folder_id: id, name: f.name, count: f.recipes.length, recipes: f.recipes };
+  },
+  async renameFolder(id, name) { const all = ls.get("folders", []); all.find((x) => x.folder_id === id).name = name; ls.set("folders", all); return { folder_id: id, name }; },
+  async deleteFolder(id) { ls.set("folders", ls.get("folders", []).filter((x) => x.folder_id !== id)); return {}; },
+  async saveRecipe(id, recipe) {
+    await wait(150);
+    const all = ls.get("folders", []);
+    const f = all.find((x) => x.folder_id === id);
+    if (f.recipes.some((r) => r.recipe_id === recipe.recipe_id)) throw new ApiError(409, "That recipe is already in this folder.");
+    f.recipes.unshift({ ...recipe, saved_at: Date.now() });
+    ls.set("folders", all);
+    return { saved: recipe.recipe_id, folder: { folder_id: id, name: f.name, count: f.recipes.length } };
+  },
+  async removeRecipe(id, rid) { const all = ls.get("folders", []); const f = all.find((x) => x.folder_id === id); f.recipes = f.recipes.filter((r) => r.recipe_id !== rid); ls.set("folders", all); return {}; },
 };
 
 // ---------------------------------------------------------------- live backend
@@ -125,6 +201,22 @@ const live = {
   history: () => call("GET", "/history"),
   addRecipe: (r) => call("POST", "/recipes", r),
   myRecipes: () => call("GET", "/recipes"),
+  async usernameAvailable(n) {
+    const res = await fetch(`${cfg.apiUrl}/usernames/${encodeURIComponent(n.toLowerCase())}`);
+    if (!res.ok) throw new ApiError(res.status, "Could not check the username.");
+    return res.json();
+  },
+  claimUsername: (n) => call("PUT", "/profile/username", { username: n }),
+  user: (n) => call("GET", `/users/${encodeURIComponent(n)}`),
+  follow: (n, on) => call(on ? "POST" : "DELETE", `/users/${encodeURIComponent(n)}/follow`),
+  feed: () => call("GET", "/feed"),
+  folders: () => call("GET", "/folders"),
+  createFolder: (name) => call("POST", "/folders", { name }),
+  folder: (id) => call("GET", `/folders/${encodeURIComponent(id)}`),
+  renameFolder: (id, name) => call("PUT", `/folders/${encodeURIComponent(id)}`, { name }),
+  deleteFolder: (id) => call("DELETE", `/folders/${encodeURIComponent(id)}`),
+  saveRecipe: (id, recipe) => call("POST", `/folders/${encodeURIComponent(id)}/recipes`, { recipe }),
+  removeRecipe: (id, rid) => call("DELETE", `/folders/${encodeURIComponent(id)}/recipes/${encodeURIComponent(rid)}`),
   async upload(file) {
     const type = ["image/png", "image/webp"].includes(file.type) ? file.type : "image/jpeg";
     const { uploadUrl, imageKey } = await call("POST", "/uploads", { contentType: type });

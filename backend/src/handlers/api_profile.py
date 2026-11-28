@@ -1,6 +1,7 @@
 """GET/PUT /profile - saved goals, diet and allergens of the signed-in user."""
-from smartswap import repository
+from smartswap import repository, social
 from smartswap.http_utils import ApiError, api_handler, claims, json_body, user_id
+from smartswap.observability import log
 from smartswap.scoring import DEFAULT_GOALS, GOALS
 
 ALLERGENS = {
@@ -19,12 +20,10 @@ def validate(body: dict) -> dict:
     allergens = body.get("allergens", []) or []
     if not isinstance(allergens, list) or any(a not in ALLERGENS for a in allergens):
         raise ApiError(400, f"allergens must be a subset of {sorted(ALLERGENS)}")
-    name = str(body.get("display_name", ""))[:40]
     return {
         "goals": goals or DEFAULT_GOALS,
         "diet": {"vegan": bool(diet.get("vegan")), "vegetarian": bool(diet.get("vegetarian"))},
         "allergens": allergens,
-        "display_name": name,
         "show_recipes": body.get("show_recipes", True) is not False,
     }
 
@@ -32,11 +31,25 @@ def validate(body: dict) -> dict:
 @api_handler
 def handler(event, _context):
     uid = user_id(event)
+    stored = repository.get_profile(uid)
     if event.get("routeKey", "").startswith("PUT"):
-        saved = repository.put_profile(uid, validate(json_body(event)))
+        # keep the social fields, which are only changed by their own routes
+        keep = {k: stored[k] for k in ("username", "followers_count", "following_count") if k in stored}
+        saved = repository.put_profile(uid, {**validate(json_body(event)), **keep})
         return 200, saved
-    profile = repository.get_profile(uid) or {
-        "goals": DEFAULT_GOALS, "diet": {"vegan": False, "vegetarian": False}, "allergens": [], "display_name": "", "show_recipes": True,
+    profile = stored or {
+        "goals": DEFAULT_GOALS, "diet": {"vegan": False, "vegetarian": False}, "allergens": [], "show_recipes": True,
     }
+    if not profile.get("username"):
+        # first sign-in: claim the username chosen at sign-up (Cognito preferred_username)
+        wanted = claims(event).get("preferred_username", "")
+        if wanted:
+            try:
+                profile["username"] = social.claim_username(uid, wanted, None)
+                social.rename_author(uid, profile["username"])
+            except (ValueError, social.Conflict) as err:
+                log("username_claim_failed", error=repr(err))
     profile["email"] = claims(event).get("email", "")
+    profile["followers"] = int(profile.pop("followers_count", 0) or 0)
+    profile["following"] = int(profile.pop("following_count", 0) or 0)
     return 200, profile

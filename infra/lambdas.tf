@@ -19,6 +19,8 @@ locals {
     api-history = { handler = "handlers.api_history.handler", timeout = 10, memory = 256 }
     api-health  = { handler = "handlers.api_health.handler", timeout = 5, memory = 128 }
     api-recipes = { handler = "handlers.api_recipes.handler", timeout = 10, memory = 256 }
+    api-social  = { handler = "handlers.api_social.handler", timeout = 15, memory = 256 }
+    api-library = { handler = "handlers.api_library.handler", timeout = 15, memory = 256 }
     # Website over HTTPS through API Gateway (Learner Lab blocks CloudFront)
     web = { handler = "handlers.web_static.handler", timeout = 10, memory = 256 }
     # Async worker (SQS)
@@ -37,6 +39,9 @@ locals {
     USERS_TABLE      = aws_dynamodb_table.users.name
     RATINGS_TABLE    = aws_dynamodb_table.ratings.name
     SEARCHES_TABLE   = aws_dynamodb_table.searches.name
+    USERNAMES_TABLE  = aws_dynamodb_table.usernames.name
+    FOLLOWS_TABLE    = aws_dynamodb_table.follows.name
+    LIBRARY_TABLE    = aws_dynamodb_table.library.name
     DATA_BUCKET      = data.aws_s3_bucket.data.bucket
     WEB_BUCKET       = data.aws_s3_bucket.frontend.bucket
     CACHE_QUEUE_URL  = aws_sqs_queue.cache.url

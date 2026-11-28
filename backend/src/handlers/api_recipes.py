@@ -8,7 +8,7 @@ import time
 import uuid
 
 from smartswap import repository
-from smartswap.http_utils import ApiError, api_handler, claims, json_body, user_id
+from smartswap.http_utils import ApiError, api_handler, json_body, user_id
 from smartswap.normalize import tokens
 from smartswap.observability import metric
 
@@ -49,14 +49,16 @@ def handler(event, _context):
         mine = repository.recipes_by_author(uid)
         return 200, {"recipes": sorted(mine, key=lambda r: -r.get("updated_at", 0))}
     data = validate(json_body(event))
-    email = claims(event).get("email", "")
+    username = repository.get_profile(uid).get("username")
+    if not username:
+        raise ApiError(409, "Choose a username before sharing recipes.")
     recipe = {
         "recipe_id": f"u-{uuid.uuid4().hex[:12]}",
         **data,
         "area": "Smart Swap community",
         "source": "community",
         "author": uid,
-        "author_name": email.split("@")[0][:30] if email else "",
+        "author_name": username,
         "keywords": sorted(set(tokens(data["name"]) + [t for i in data["ingredients"] for t in tokens(i["name"])]))[:80],
         "updated_at": int(time.time()),
     }

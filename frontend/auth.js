@@ -61,9 +61,14 @@ export const auth = {
     if (cfg.demo) return JSON.parse(localStorage.getItem(KEY + ".demo") || "null");
     return JSON.parse(localStorage.getItem(KEY) || "null");
   },
-  async signUp(email, password) {
-    if (cfg.demo) return;
-    await cognito("SignUp", { ClientId: cfg.clientId, Username: email, Password: password, UserAttributes: [{ Name: "email", Value: email }] });
+  async signUp(email, password, username) {
+    if (cfg.demo) { localStorage.setItem("smartswap.demo.username", username); return; }
+    // preferred_username travels in the ID token; the backend claims it in the
+    // usernames table (unique) on the first sign-in
+    await cognito("SignUp", {
+      ClientId: cfg.clientId, Username: email, Password: password,
+      UserAttributes: [{ Name: "email", Value: email }, { Name: "preferred_username", Value: username }],
+    });
   },
   async confirm(email, code) {
     if (cfg.demo) return;

@@ -1,6 +1,6 @@
 // Service worker: caches the app shell so Smart Swap opens instantly and works
 // offline (demo mode). API calls are never cached - they are user-specific.
-const CACHE = "smartswap-v2";
+const CACHE = "smartswap-v3";
 const SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./api.js", "./auth.js", "./demo-data.js", "./manifest.webmanifest", "./icons/icon.svg"];
 
 self.addEventListener("install", (e) => {

@@ -50,22 +50,123 @@ function clone(id) {
   return document.getElementById(id).content.cloneNode(true);
 }
 
+// Live "is this username free?" check, used at sign-up and on the choose-username page
+function usernameChecker(input, status, onResult) {
+  let timer, seq = 0;
+  return () => {
+    clearTimeout(timer);
+    const name = input.value.trim().toLowerCase();
+    onResult(false);
+    status.className = "uname-status";
+    if (!name) { status.textContent = ""; return; }
+    if (!/^[a-z0-9](?:[a-z0-9_.]{1,18})[a-z0-9]$/.test(name) || name.includes("..")) {
+      status.textContent = "3-20 characters: lowercase letters, numbers, dot or underscore; start and end with a letter or number.";
+      status.classList.add("bad");
+      return;
+    }
+    status.textContent = "Checking…";
+    const mine = ++seq;
+    timer = setTimeout(async () => {
+      try {
+        const r = await api.usernameAvailable(name);
+        if (mine !== seq) return;
+        onResult(r.available);
+        status.textContent = r.available ? `@${name} is available` : `@${name} is already taken`;
+        status.classList.add(r.available ? "ok" : "bad");
+      } catch { status.textContent = "Could not check right now."; }
+    }, 400);
+  };
+}
+
+// ------------------------------------------------------------------ recipe cards (results, feed, profiles, folders)
+const recipeStore = new Map();
+
+function recipeCard(r, { goals = [], original = null, folderId = null } = {}) {
+  recipeStore.set(r.recipe_id, r);
+  const author = r.community && r.author_name
+    ? `<a class="community-badge" href="#/u/${encodeURIComponent(r.author_name)}">by @${esc(r.author_name)}</a>` : "";
+  const action = folderId
+    ? `<button class="ghost small remove-btn" type="button" data-recipe="${esc(r.recipe_id)}" data-folder="${esc(folderId)}">Remove</button>`
+    : `<button class="ghost small save-btn" type="button" data-recipe="${esc(r.recipe_id)}">Save</button>`;
+  return `<article class="recipe"><div class="recipe-head">${safeImg(r.image_url) ? `<img src="${esc(r.image_url)}" alt="" loading="lazy"/>` : ""}
+      <div><h3>${esc(r.name)}${author}</h3><p class="hint">${esc([r.category, r.area].filter(Boolean).join(", "))}</p>${recipeSource(r)}</div>
+      <div class="recipe-actions">${action}</div></div>
+    ${r.source === "ai" ? `<p class="ai-note" role="note">Created by AI (Claude on Amazon Bedrock) because no real recipe matched. Check the quantities; nutrition is an estimate.${r.why ? ` ${esc(r.why)}` : ""}</p>` : ""}
+    ${recipeNutrition(r, goals, original || { nutriments: {}, name: "" })}
+    ${r.swaps?.length ? `<ul class="swaplist">${r.swaps.map((x) => `<li><span class="from"><small>Instead of</small>${esc(x.measure)} ${esc(x.ingredient)}</span><span><small>Try</small><b>${esc(x.swap)}</b><small>${esc(x.why)}</small></span></li>`).join("")}</ul>` : original ? `<p class="hint">This recipe already fits your goals.</p>` : ""}
+    <details><summary>Ingredients and method</summary><p>${(r.ingredients || []).map((i) => esc(`${i.measure || ""} ${i.name}`.trim())).join(", ")}</p><p style="margin-top:.6rem">${esc(r.instructions)}</p></details></article>`;
+}
+
+async function openSaveDialog(recipe) {
+  const dialog = $("#save-dialog");
+  $("#save-recipe-name").textContent = recipe.name;
+  const pick = $("#folder-pick");
+  pick.innerHTML = `<p class="hint">Loading your folders…</p>`;
+  dialog.showModal();
+  const save = async (folderId, folderName) => {
+    try {
+      await api.saveRecipe(folderId, recipe);
+      dialog.close();
+      toast(`Saved to ${folderName}`);
+    } catch (err) { handleError(err); }
+  };
+  try {
+    const { folders } = await api.folders();
+    pick.innerHTML = folders.length
+      ? folders.map((f) => `<button type="button" data-id="${esc(f.folder_id)}" data-name="${esc(f.name)}"><span>${esc(f.name)}</span><small>${f.count} recipe${f.count === 1 ? "" : "s"}</small></button>`).join("")
+      : `<p class="hint">You have no folders yet. Create your first one below.</p>`;
+    pick.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => save(b.dataset.id, b.dataset.name)));
+  } catch (err) { handleError(err); }
+  const form = $("#new-folder-form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = form.folder.value.trim();
+    if (!name) return toast("Give the folder a name.");
+    try {
+      const f = await api.createFolder(name);
+      form.reset();
+      await save(f.folder_id, f.name);
+    } catch (err) { handleError(err); }
+  };
+}
+
+document.addEventListener("click", async (e) => {
+  const save = e.target.closest(".save-btn");
+  if (save) return openSaveDialog(recipeStore.get(save.dataset.recipe));
+  const rm = e.target.closest(".remove-btn");
+  if (rm) {
+    try {
+      await api.removeRecipe(rm.dataset.folder, rm.dataset.recipe);
+      rm.closest(".recipe").remove();
+      toast("Removed from the folder");
+    } catch (err) { handleError(err); }
+  }
+});
+$("#save-close").addEventListener("click", () => $("#save-dialog").close());
+
 // ------------------------------------------------------------------ routing
-const routes = { swap: viewSwap, top: viewTop, history: viewHistory, profile: viewProfile, recipes: viewRecipes };
+const routes = {
+  swap: viewSwap, top: viewTop, history: viewHistory, profile: viewProfile, recipes: viewRecipes,
+  following: viewFollowing, saved: viewSaved, u: viewUser,
+};
 
 async function render() {
   const session = auth.current();
   $(".topbar").hidden = !session;
   $("#demo-banner").hidden = !cfg.demo;
   if (!session) return viewAuth();
-  const route = (location.hash.replace(/^#\//, "") || "swap").split("?")[0];
+  const [route, ...params] = (location.hash.replace(/^#\//, "") || "swap").split("?")[0].split("/").map(decodeURIComponent);
   document.querySelectorAll(".nav a").forEach((a) => (a.dataset.route === route ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   const mine = ++renderSeq;
   try {
     if (!profile) profile = await api.profile();
     if (mine !== renderSeq) return; // a newer navigation started meanwhile
     main.innerHTML = "";
-    await (routes[route] || viewSwap)();
+    const me = $("#me-link");
+    me.hidden = !profile.username;
+    if (profile.username) { me.textContent = `@${profile.username}`; me.href = `#/u/${encodeURIComponent(profile.username)}`; }
+    if (!profile.username) return viewChooseUsername(); // everyone needs a unique username
+    await (routes[route] || viewSwap)(...params);
   } catch (err) {
     handleError(err);
   }
@@ -92,6 +193,7 @@ function viewAuth() {
     mode = m;
     form.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.mode === m));
     $(".code", form).hidden = m !== "confirm";
+    $(".uname", form).hidden = m !== "signup";
     $(".pw", form).hidden = m === "confirm";
     $(".tabs", form).hidden = m === "confirm";
     $("#auth-resend").hidden = m !== "confirm";
@@ -111,6 +213,9 @@ function viewAuth() {
     e.target.setAttribute("aria-pressed", String(!shown));
     e.target.setAttribute("aria-label", shown ? "Show password" : "Hide password");
   });
+  let unameOk = false;
+  const unameCheck = usernameChecker(form.username, $("#uname-status"), (ok) => (unameOk = ok));
+  form.username.addEventListener("input", unameCheck);
   $("#auth-resend").addEventListener("click", async () => {
     try { await auth.resend(form.email.value); toast("New code sent"); } catch (e) { $("#auth-error").textContent = e.message; }
   });
@@ -123,7 +228,8 @@ function viewAuth() {
     try {
       if (!email.includes("@")) throw new Error("Enter the email you signed up with.");
       if (mode === "signup") {
-        await auth.signUp(email, password);
+        if (!unameOk) throw new Error("Choose an available username first.");
+        await auth.signUp(email, password, form.username.value.trim().toLowerCase());
         if (!cfg.demo) return setMode("confirm");
         await auth.signIn(email, password);
       } else if (mode === "confirm") {
@@ -370,7 +476,7 @@ function recipeNutrition(r, goals, original) {
       }
       return `<div><dt>${label[k][0]}</dt><dd>${fmt(n[k])} ${label[k][1]}</dd>${delta}</div>`;
     });
-    const note = r.source === "ai" ? "Per 100 g, estimated by AI." : `Per 100 g${r.serving_grams ? ` (one serving is ${r.serving_grams} g)` : ""}, compared with ${esc(original.name)}.`;
+    const note = r.source === "ai" ? "Per 100 g, estimated by AI." : `Per 100 g${r.serving_grams ? ` (one serving is ${r.serving_grams} g)` : ""}${original.name ? `, compared with ${esc(original.name)}` : ""}.`;
     return `<dl class="serving">${cells.join("")}</dl><p class="hint">${note}</p>`;
   }
   if (serving) {
@@ -424,13 +530,7 @@ function renderResults(res) {
   const shareBtn = `<a class="ghost small file-btn" style="text-decoration:none" href="#/recipes">Share your own recipe</a>`;
   const recipesHtml = recipes?.length
     ? `<section class="recipes"><div class="recipes-head"><h2>Make it at home</h2>${shareBtn}</div><p>Recipes close to ${esc(original.name)}, with ingredient swaps chosen for your goals.</p>${recipes
-        .map(
-          (r) => `<article class="recipe"><div class="recipe-head">${safeImg(r.image_url) ? `<img src="${esc(r.image_url)}" alt="" loading="lazy"/>` : ""}<div><h3>${esc(r.name)}${r.community ? `<span class="community-badge">Shared by ${esc(r.author_name || "a user")}</span>` : ""}</h3><p class="hint">${esc([r.category, r.area].filter(Boolean).join(", "))}</p>${recipeSource(r)}</div></div>
-          ${r.source === "ai" ? `<p class="ai-note" role="note">Created by AI (Claude on Amazon Bedrock) because no real recipe matched. Check the quantities; nutrition is an estimate.${r.why ? ` ${esc(r.why)}` : ""}</p>` : ""}
-          ${recipeNutrition(r, res.preferences.goals, original)}
-          ${r.swaps.length ? `<ul class="swaplist">${r.swaps.map((s) => `<li><span class="from"><small>Instead of</small>${esc(s.measure)} ${esc(s.ingredient)}</span><span><small>Try</small><b>${esc(s.swap)}</b><small>${esc(s.why)}</small></span></li>`).join("")}</ul>` : `<p class="hint">This recipe already fits your goals.</p>`}
-          <details><summary>Ingredients and method</summary><p>${r.ingredients.map((i) => esc(`${i.measure} ${i.name}`.trim())).join(", ")}</p><p style="margin-top:.6rem">${esc(r.instructions)}</p></details></article>`
-        )
+        .map((r) => recipeCard(r, { goals: res.preferences.goals, original }))
         .join("")}</section>`
     : `<section class="recipes"><div class="recipes-head"><h2>Make it at home</h2>${shareBtn}</div><p>No homemade recipe for ${esc(original.name)} yet. Do you make a healthier version? Share it and it will show up here for everyone.</p></section>`;
 
@@ -567,8 +667,8 @@ async function viewRecipes() {
     const { recipes } = await api.myRecipes();
     $("#mine").innerHTML = recipes.length
       ? `<h2>Your shared recipes</h2><div style="margin-top:1rem">${recipes
-          .map((r) => `<article class="recipe"><h3>${esc(r.name)}</h3><p class="hint">${esc(r.category)}, ${r.ingredients.length} ingredients</p></article>`)
-          .join("")}</div>`
+          .map((r) => recipeCard({ ...r, community: true, author_name: profile.username }))
+          .join("")}</div><p style="margin-top:1rem"><a href="#/u/${encodeURIComponent(profile.username)}">See your public profile</a></p>`
       : "";
   };
   $("#rf").addEventListener("submit", async (e) => {
@@ -590,6 +690,110 @@ async function viewRecipes() {
     }
   });
   loadMine().catch(handleError);
+}
+
+// ------------------------------------------------------------------ choose username (existing accounts)
+function viewChooseUsername() {
+  main.innerHTML = `<div class="page-head"><h1 class="ask" style="font-size:clamp(2rem,5vw,3.4rem)">Choose your username</h1>
+    <p>Smart Swap now has profiles: people can follow you and see the recipes you share. Pick a unique name; your email stays private.</p></div>
+    <form class="username-form" id="uf" novalidate>
+      <label>Username <input name="username" maxlength="20" placeholder="e.g. silvia_cooks" spellcheck="false" autocapitalize="none" autocomplete="username" />
+        <span class="uname-status" id="uf-status" aria-live="polite"></span></label>
+      <div><button class="primary" type="submit">Save username</button></div>
+    </form>`;
+  const f = $("#uf");
+  let ok = false;
+  f.username.addEventListener("input", usernameChecker(f.username, $("#uf-status"), (v) => (ok = v)));
+  f.username.focus();
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!ok) return toast("Choose an available username first.");
+    try {
+      const { username } = await api.claimUsername(f.username.value.trim().toLowerCase());
+      profile.username = username;
+      toast(`Welcome, @${username}!`);
+      render();
+    } catch (err) { handleError(err); }
+  });
+}
+
+// ------------------------------------------------------------------ public profile
+async function viewUser(name = "") {
+  main.innerHTML = `<div class="loading"><div class="spinner"></div></div>`;
+  let u;
+  try { u = await api.user(name); } catch (err) {
+    main.innerHTML = `<div class="empty"><h2>No user called @${esc(name)}</h2><p><a href="#/following">Back to the people you follow</a>.</p></div>`;
+    if (!(err instanceof ApiError && err.status === 404)) handleError(err);
+    return;
+  }
+  const followBtn = u.is_me
+    ? `<a class="primary file-btn" style="text-decoration:none" href="#/recipes">Share a recipe</a>`
+    : `<button class="${u.i_follow ? "following-btn" : "primary"}" id="follow-btn" type="button" aria-pressed="${u.i_follow}">${u.i_follow ? "Following" : "Follow"}</button>`;
+  main.innerHTML = `<section class="profile-head">
+      <div class="avatar" aria-hidden="true">${esc(u.username[0] || "?").toUpperCase()}</div>
+      <div><h1>@${esc(u.username)}</h1><p class="counts"><span><b id="fcount">${u.followers}</b> followers</span><span><b>${u.following}</b> following</span><span><b>${u.recipes.length}</b> recipes</span></p></div>
+      <div class="actions">${followBtn}</div></section>
+    <section class="recipes" style="margin-top:0">${u.recipes.length ? u.recipes.map((r) => recipeCard(r)).join("") : `<div class="empty"><h2>No recipes yet</h2><p>${u.is_me ? "Share your first healthier recipe and it will appear here." : `@${esc(u.username)} hasn't shared a recipe yet.`}</p></div>`}</section>`;
+  const btn = $("#follow-btn");
+  if (btn) btn.addEventListener("click", async () => {
+    const on = btn.getAttribute("aria-pressed") !== "true";
+    btn.disabled = true;
+    try {
+      const out = await api.follow(u.username, on);
+      btn.setAttribute("aria-pressed", String(on));
+      btn.textContent = on ? "Following" : "Follow";
+      btn.className = on ? "following-btn" : "primary";
+      $("#fcount").textContent = out.followers;
+      profile.following = Math.max(0, (profile.following || 0) + (on ? 1 : -1));
+      toast(on ? `You follow @${u.username}. Their recipes appear in Following.` : `You no longer follow @${u.username}`);
+    } catch (err) { handleError(err); } finally { btn.disabled = false; }
+  });
+}
+
+// ------------------------------------------------------------------ following feed
+async function viewFollowing() {
+  main.innerHTML = `<div class="page-head"><h1 class="ask" style="font-size:clamp(2rem,5vw,3.4rem)">Following</h1><p>The latest healthier recipes from the people you follow.</p></div><section class="recipes" id="feed" style="margin-top:0"><div class="loading"><div class="spinner"></div></div></section>`;
+  const { recipes, following } = await api.feed();
+  $("#feed").innerHTML = recipes.length
+    ? recipes.map((r) => recipeCard(r)).join("")
+    : `<div class="empty"><h2>${following ? "Nothing new yet" : "You don't follow anyone yet"}</h2><p>Open a recipe shared by another user (it shows "by @name") and press Follow on their profile.${cfg.demo ? ` In demo mode, try <a href="#/u/anna">@anna</a> or <a href="#/u/miruna">@miruna</a>.` : ""}</p></div>`;
+}
+
+// ------------------------------------------------------------------ saved folders
+async function viewSaved(folderId) {
+  if (folderId) return viewFolder(folderId);
+  main.innerHTML = `<div class="page-head"><h1 class="ask" style="font-size:clamp(2rem,5vw,3.4rem)">Saved recipes</h1><p>Your folders. Save any recipe with the Save button on it.</p>
+    <form class="inline-form" id="nf"><input name="folder" maxlength="40" placeholder="New folder, e.g. Breakfasts" aria-label="New folder name" /><button class="primary small" type="submit">Create folder</button></form></div>
+    <div class="folders" id="folders"><div class="loading"><div class="spinner"></div></div></div>`;
+  const load = async () => {
+    const { folders } = await api.folders();
+    $("#folders").innerHTML = folders.length
+      ? folders.map((f) => `<a class="folder" href="#/saved/${encodeURIComponent(f.folder_id)}"><h3>${esc(f.name)}</h3><p>${f.count} recipe${f.count === 1 ? "" : "s"}</p></a>`).join("")
+      : `<div class="empty" style="grid-column:1/-1"><h2>No folders yet</h2><p>Create one above, or press Save on any recipe.</p></div>`;
+  };
+  $("#nf").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = e.target.folder.value.trim();
+    if (!name) return toast("Give the folder a name.");
+    try { await api.createFolder(name); e.target.reset(); await load(); } catch (err) { handleError(err); }
+  });
+  await load();
+}
+
+async function viewFolder(id) {
+  const f = await api.folder(id);
+  main.innerHTML = `<div class="page-head"><p><a href="#/saved">All folders</a></p><h1 class="ask" style="font-size:clamp(2rem,5vw,3.4rem)" id="fname">${esc(f.name)}</h1>
+    <div class="folder-bar"><button class="ghost small" id="rename" type="button">Rename</button><button class="ghost small" id="del" type="button">Delete folder</button></div></div>
+    <section class="recipes" style="margin-top:0">${f.recipes.length ? f.recipes.map((r) => recipeCard(r, { folderId: id })).join("") : `<div class="empty"><h2>This folder is empty</h2><p>Press Save on a recipe in your search results, in Following or on a profile.</p></div>`}</section>`;
+  $("#rename").addEventListener("click", async () => {
+    const name = prompt("New folder name", f.name);
+    if (!name || !name.trim()) return;
+    try { const out = await api.renameFolder(id, name.trim()); $("#fname").textContent = out.name; toast("Folder renamed"); } catch (err) { handleError(err); }
+  });
+  $("#del").addEventListener("click", async () => {
+    if (!confirm(`Delete "${f.name}" and the ${f.recipes.length} recipe(s) saved in it?`)) return;
+    try { await api.deleteFolder(id); toast("Folder deleted"); location.hash = "#/saved"; } catch (err) { handleError(err); }
+  });
 }
 
 // ------------------------------------------------------------------ boot

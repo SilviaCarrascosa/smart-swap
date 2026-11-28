@@ -15,7 +15,7 @@ ESADE Cloud Solutions project. Anna Scotti, Lavinia Gallina, Silvia Carrascosa, 
 ```
 backend/src/smartswap/   core logic: ranking, normalization, explanations (Bedrock + rules), recipes, search index, data access
 backend/src/handlers/    one file per Lambda (api_*, worker_*, ingest_*)
-backend/tests/           53 unit tests (no AWS needed)
+backend/tests/           72 unit tests (no AWS needed)
 infra/                   Terraform: the whole AWS stack
 frontend/                PWA (vanilla JS, no build step) + demo mode
 scripts/                 deploy, state bootstrap, run ingestion, smoke test, demo data generator
@@ -100,6 +100,15 @@ All routes need `Authorization: Bearer <Cognito ID token>` except `/health`.
 | `GET /history` | – | last searches (30-day TTL) |
 | `POST /recipes` | `{name, category, ingredients: [{measure, name}], instructions}` | share a homemade recipe |
 | `GET /recipes` | – | recipes shared by the user |
+| `GET /usernames/{username}` | – (public) | is the username available? |
+| `PUT /profile/username` | `{username}` | claim or change your unique username |
+| `GET /users/{username}` | – | public profile: counts, shared recipes, do I follow |
+| `POST` / `DELETE /users/{username}/follow` | – | follow / unfollow |
+| `GET /feed` | – | latest recipes of the people you follow |
+| `GET` / `POST /folders` | `{name}` | your folders / create one |
+| `GET` / `PUT` / `DELETE /folders/{folderId}` | `{name}` | open, rename, delete a folder |
+| `POST /folders/{folderId}/recipes` | `{recipe}` | save a recipe (snapshot) |
+| `DELETE /folders/{folderId}/recipes/{recipeId}` | – | remove it |
 | `GET /` , `GET /{proxy+}` | – | the website itself (public, HTTPS) |
 | `GET /health` | – | liveness |
 

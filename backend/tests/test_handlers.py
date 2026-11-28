@@ -21,10 +21,12 @@ def test_unauthenticated_is_401():
 def test_profile_validation(monkeypatch):
     saved = {}
     monkeypatch.setattr(api_profile.repository, "put_profile", lambda uid, p: saved.update(p) or p)
+    monkeypatch.setattr(api_profile.repository, "get_profile", lambda uid: {"username": "silvia", "followers_count": 3})
     bad = api_profile.handler(event({"goals": ["eat_more_cake"]}, "PUT /profile"), None)
     assert bad["statusCode"] == 400
     ok = api_profile.handler(event({"goals": ["less_salt"], "allergens": ["en:gluten"], "diet": {"vegan": 1}}, "PUT /profile"), None)
     assert ok["statusCode"] == 200 and saved["diet"]["vegan"] is True
+    assert saved["username"] == "silvia" and saved["followers_count"] == 3  # social fields survive a goals update
 
 
 @pytest.mark.parametrize("body", [
@@ -72,12 +74,14 @@ def test_recipe_validation_and_save(monkeypatch):
     from handlers import api_recipes
     saved = []
     monkeypatch.setattr(api_recipes.repository, "put_recipe", lambda r: saved.append(r))
+    monkeypatch.setattr(api_recipes.repository, "get_profile", lambda uid: {"username": "silvia"})
     bad = api_recipes.handler(event({"name": "X", "ingredients": [], "instructions": "short"}, "POST /recipes"), None)
     assert bad["statusCode"] == 400
     ok = api_recipes.handler(event({"name": "Oat cookies", "category": "Snack",
                                     "ingredients": [{"measure": "200 g", "name": "oats"}, {"name": "banana"}],
                                     "instructions": "Mash and bake for 15 minutes."}, "POST /recipes"), None)
     assert ok["statusCode"] == 201 and saved[0]["source"] == "community" and "oats" in saved[0]["keywords"]
+    assert saved[0]["author_name"] == "silvia"
 
 
 def test_web_static_blocks_traversal_and_serves(monkeypatch):
